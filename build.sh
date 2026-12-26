@@ -11,7 +11,7 @@ BT="$SDK/build-tools/34.0.0"
 ANDROID_JAR="$SDK/platforms/android-34/android.jar"
 APP="$AQUI/app"
 BUILD="$AQUI/build"
-SAIDA="$HOME/workspace/your_files/NoUI-v1.5.apk"
+SAIDA="$HOME/workspace/your_files/NoUI-v1.8.apk"
 KEYSTORE="$AQUI/noui-debug.keystore"
 
 rm -rf "$BUILD"
@@ -27,8 +27,8 @@ echo "== aapt2 link =="
     --manifest "$APP/AndroidManifest.xml" \
     --min-sdk-version 26 \
     --target-sdk-version 34 \
-    --version-code 6 \
-    --version-name 0.1.5 \
+    --version-code 12 \
+    --version-name 0.1.8 \
     "$BUILD"/res-compiled/*.flat
 
 echo "== javac =="

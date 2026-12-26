@@ -1,6 +1,8 @@
 package dev.jacob.noui;
 
 import android.app.Activity;
+import android.app.WallpaperColors;
+import android.app.WallpaperManager;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -20,6 +22,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.media.AudioManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -67,8 +70,8 @@ import java.util.Map;
 import java.util.Random;
 
 /**
- * NoUI v1 — launcher minimalista do Jacob.
- * Relógio fino + semana em círculos sobre o wallpaper, apps por comando.
+ * NoUI — launcher minimalista do Jacob.
+ * Home em quadrados translúcidos com cores do wallpaper e apps por comando.
  */
 public class MainActivity extends Activity {
 
@@ -87,9 +90,24 @@ public class MainActivity extends Activity {
     private TextView relogio;
     private TextView mesAno;
     private LinearLayout semana;
+    private TextView carregandoTexto;
     private TextView bateriaTexto;
     private WifiIcon wifiIcon;
     private BateriaIcon bateriaIcon;
+    private LinearLayout playerView;
+    private TextView playerTitulo;
+    private TextView playerBotao;
+    private final List<View> caixas = new ArrayList<>();
+    private final List<TextView> textosPrincipais = new ArrayList<>();
+    private final List<TextView> textosFracos = new ArrayList<>();
+    private final List<TextView> textosAcento = new ArrayList<>();
+    private int corTexto = Color.parseColor("#FFF8EF");
+    private int corTextoFraco = Color.argb(190, 255, 248, 239);
+    private int corAcento = Color.parseColor("#FFD9A8");
+    private int corTextoAcento = Color.parseColor("#35263A");
+    private int corCaixa = Color.argb(42, 255, 248, 239);
+    private int corBorda = Color.argb(58, 255, 248, 239);
+    private int assinaturaPaleta = 0;
     private TextView saidaView;
     private LinearLayout historicoView;
     private final List<String> historico = new ArrayList<>();
@@ -101,6 +119,12 @@ public class MainActivity extends Activity {
     private boolean listaVisivel = false;
     private int paginaApps = 1;
     private LinearLayout sugestoes;
+    private LinearLayout notaView;
+    private EditText notaCampo;
+    private boolean notaVisivel = false;
+    private LinearLayout leituraView;
+    private TextView leituraTexto;
+    private boolean leituraVisivel = false;
     private GatinhaView gatinha;
     private boolean retomado = false;
     private EditText campo;
@@ -149,11 +173,13 @@ public class MainActivity extends Activity {
         esconderStatusBar();
 
         carregarHistorico();
+        atualizarPaletaWallpaper();
         setContentView(montarTela());
         desenharHistorico();
         carregarApps();
         registrarBateria();
         atualizarRelogio();
+        atualizarPlayer();
         handler.post(tick);
 
         if (Build.VERSION.SDK_INT >= 33) {
@@ -182,6 +208,8 @@ public class MainActivity extends Activity {
         atualizarGatinha();
         atualizarRelogio();
         atualizarWifi();
+        if (atualizarPaletaWallpaper()) aplicarPaleta();
+        atualizarPlayer();
     }
 
     @Override
@@ -204,7 +232,11 @@ public class MainActivity extends Activity {
     }
 
     private void voltar() {
-        if (tecladoAberto || campo.hasFocus()) {
+        if (notaVisivel) {
+            fecharNota();
+        } else if (leituraVisivel) {
+            fecharLeitura();
+        } else if (tecladoAberto || campo.hasFocus()) {
             fecharTeclado();
         } else if (listaVisivel) {
             fecharListaApps();
@@ -218,8 +250,13 @@ public class MainActivity extends Activity {
         fecharTeclado();
         listaVisivel = false;
         if (listaApps != null) listaApps.setVisibility(View.GONE);
+        notaVisivel = false;
+        if (notaView != null) notaView.setVisibility(View.GONE);
+        leituraVisivel = false;
+        if (leituraView != null) leituraView.setVisibility(View.GONE);
         if (saidaView != null) saidaView.setVisibility(View.VISIBLE);
         atualizarHistoricoVisibilidade();
+        atualizarPlayerVisibilidade();
         mostrarTopo(true);
         sugestoes.removeAllViews();
         atualizarGatinha();
@@ -228,7 +265,8 @@ public class MainActivity extends Activity {
     /** A gatinha só passeia com a home visível: sem teclado e sem lista. */
     private void atualizarGatinha() {
         if (gatinha != null) {
-            gatinha.definirAtiva(retomado && !tecladoAberto && !listaVisivel);
+            gatinha.definirAtiva(retomado && !tecladoAberto && !listaVisivel
+                    && !notaVisivel && !leituraVisivel);
         }
     }
 
@@ -250,13 +288,54 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------- tela
 
+    private GradientDrawable fundoQuadrado() {
+        GradientDrawable fundo = new GradientDrawable();
+        fundo.setColor(corCaixa);
+        fundo.setCornerRadius(dp(18));
+        fundo.setStroke(Math.max(1, dp(1)), corBorda);
+        return fundo;
+    }
+
+    private LinearLayout quadrado(int orientacao) {
+        LinearLayout caixa = new LinearLayout(this);
+        caixa.setOrientation(orientacao);
+        caixa.setPadding(dp(16), dp(14), dp(16), dp(14));
+        caixa.setBackground(fundoQuadrado());
+        caixas.add(caixa);
+        return caixa;
+    }
+
+    private LinearLayout.LayoutParams paramsQuadrado(boolean margemBaixo) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        if (margemBaixo) lp.bottomMargin = dp(12);
+        return lp;
+    }
+
+    private TextView textoPrincipal(float tamanho) {
+        TextView texto = new TextView(this);
+        texto.setTextColor(corTexto);
+        texto.setTextSize(tamanho);
+        textosPrincipais.add(texto);
+        return texto;
+    }
+
+    private TextView textoFraco(float tamanho) {
+        TextView texto = new TextView(this);
+        texto.setTextColor(corTextoFraco);
+        texto.setTextSize(tamanho);
+        textosFracos.add(texto);
+        return texto;
+    }
+
     private View montarTela() {
         FrameLayout raiz = new FrameLayout(this);
         raiz.setBackgroundColor(Color.TRANSPARENT);
 
         LinearLayout conteudo = new LinearLayout(this);
         conteudo.setOrientation(LinearLayout.VERTICAL);
-        conteudo.setPadding(dp(20), 0, dp(20), dp(14));
+        conteudo.setPadding(dp(20), dp(20), dp(20), dp(14));
         raiz.addView(conteudo, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
@@ -271,13 +350,14 @@ public class MainActivity extends Activity {
             } else {
                 ime = insets.getSystemWindowInsetBottom();
             }
-            // A barra fica acima da área de gestos/navegação e do teclado.
-            conteudo.setPadding(dp(20), 0, dp(20), dp(14) + Math.max(ime, nav));
+            conteudo.setPadding(dp(20), dp(20), dp(20),
+                    dp(14) + Math.max(ime, nav));
             boolean aberto = ime > dp(80);
             if (aberto != tecladoAberto) {
                 tecladoAberto = aberto;
                 mostrarTopo(!aberto && !listaVisivel);
                 atualizarHistoricoVisibilidade();
+                atualizarPlayerVisibilidade();
                 if (!aberto) campo.clearFocus();
                 atualizarGatinha();
             }
@@ -290,72 +370,59 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        View espacoTopo = new View(this);
-        topo.addView(espacoTopo, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(92)));
-
-        // status: wifi | bateria% | ícone bateria
-        LinearLayout status = new LinearLayout(this);
-        status.setOrientation(LinearLayout.HORIZONTAL);
-        status.setGravity(Gravity.CENTER);
+        // Status: carregando à esquerda, wifi e bateria em pé à direita.
+        LinearLayout status = quadrado(LinearLayout.HORIZONTAL);
+        status.setGravity(Gravity.CENTER_VERTICAL);
+        status.setPadding(dp(16), dp(10), dp(16), dp(10));
+        carregandoTexto = textoPrincipal(16);
+        carregandoTexto.setText("⚡");
+        carregandoTexto.setGravity(Gravity.CENTER);
+        carregandoTexto.setVisibility(View.INVISIBLE);
+        carregandoTexto.setContentDescription("Carregando");
+        status.addView(carregandoTexto, new LinearLayout.LayoutParams(dp(28), dp(28)));
+        View respiroStatus = new View(this);
+        status.addView(respiroStatus, new LinearLayout.LayoutParams(0, 1, 1f));
         wifiIcon = new WifiIcon(this);
-        status.addView(wifiIcon, new LinearLayout.LayoutParams(dp(30), dp(22)));
-        status.addView(separador());
-        bateriaTexto = new TextView(this);
-        bateriaTexto.setTextColor(BRANCO);
-        bateriaTexto.setTextSize(21);
+        wifiIcon.setContentDescription("Wi-Fi");
+        status.addView(wifiIcon, new LinearLayout.LayoutParams(dp(28), dp(22)));
+        bateriaIcon = new BateriaIcon(this);
+        bateriaIcon.setContentDescription("Bateria");
+        LinearLayout.LayoutParams lpBateriaIcon = new LinearLayout.LayoutParams(dp(16), dp(28));
+        lpBateriaIcon.leftMargin = dp(14);
+        status.addView(bateriaIcon, lpBateriaIcon);
+        bateriaTexto = textoPrincipal(14);
         bateriaTexto.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         bateriaTexto.setText("--%");
-        status.addView(bateriaTexto);
-        status.addView(separador());
-        bateriaIcon = new BateriaIcon(this);
-        status.addView(bateriaIcon, new LinearLayout.LayoutParams(dp(34), dp(20)));
-        topo.addView(status);
+        LinearLayout.LayoutParams lpBateriaTexto = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        lpBateriaTexto.leftMargin = dp(7);
+        status.addView(bateriaTexto, lpBateriaTexto);
+        topo.addView(status, paramsQuadrado(true));
 
-        relogio = new TextView(this);
-        relogio.setTextColor(BRANCO);
-        relogio.setTextSize(64);
-        relogio.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
-        relogio.setGravity(Gravity.CENTER);
+        // Relógio grosso + data.
+        LinearLayout relogioCaixa = quadrado(LinearLayout.VERTICAL);
+        relogio = textoPrincipal(68);
+        relogio.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         relogio.setIncludeFontPadding(false);
-        LinearLayout.LayoutParams lpRelogio = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
+        relogio.setLetterSpacing(-0.04f);
+        relogioCaixa.addView(relogio);
+        mesAno = textoFraco(15);
+        LinearLayout.LayoutParams lpData = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        lpRelogio.topMargin = dp(16);
-        topo.addView(relogio, lpRelogio);
+        lpData.topMargin = dp(6);
+        relogioCaixa.addView(mesAno, lpData);
+        topo.addView(relogioCaixa, paramsQuadrado(true));
 
-        mesAno = new TextView(this);
-        mesAno.setTextColor(BRANCO);
-        mesAno.setTextSize(13);
-        mesAno.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        mesAno.setLetterSpacing(0.34f);
-        mesAno.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams lpMes = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        lpMes.topMargin = dp(18);
-        topo.addView(mesAno, lpMes);
-
+        // Semana em quadradinhos, hoje destacado.
+        LinearLayout semanaCaixa = quadrado(LinearLayout.VERTICAL);
         semana = new LinearLayout(this);
         semana.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams lpSemana = new LinearLayout.LayoutParams(
+        semanaCaixa.addView(semana, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        lpSemana.topMargin = dp(26);
-        topo.addView(semana, lpSemana);
-
-        TextView diaLimpo = new TextView(this);
-        diaLimpo.setText("DIA LIMPO.");
-        diaLimpo.setTextColor(CINZA_FRACO);
-        diaLimpo.setTextSize(11);
-        diaLimpo.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        diaLimpo.setLetterSpacing(0.28f);
-        diaLimpo.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams lpLimpo = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        lpLimpo.topMargin = dp(14);
-        topo.addView(diaLimpo, lpLimpo);
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        topo.addView(semanaCaixa, paramsQuadrado(true));
 
         FrameLayout area = new FrameLayout(this);
         conteudo.addView(area, new LinearLayout.LayoutParams(
@@ -375,9 +442,9 @@ public class MainActivity extends Activity {
         lpSaida.gravity = Gravity.BOTTOM;
         area.addView(saidaView, lpSaida);
 
-        // Histórico recente: texto tocável, sem ícones. Fica acima da saída.
-        historicoView = new LinearLayout(this);
-        historicoView.setOrientation(LinearLayout.VERTICAL);
+        // Recentes em quadrado, com símbolos.
+        historicoView = quadrado(LinearLayout.VERTICAL);
+        historicoView.setPadding(dp(16), dp(10), dp(16), dp(10));
         FrameLayout.LayoutParams lpHistorico = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT);
@@ -386,8 +453,7 @@ public class MainActivity extends Activity {
         area.addView(historicoView, lpHistorico);
 
         // Lista do comando `apps`: linhas grandes, legíveis e tocáveis.
-        listaApps = new LinearLayout(this);
-        listaApps.setOrientation(LinearLayout.VERTICAL);
+        listaApps = quadrado(LinearLayout.VERTICAL);
         listaApps.setVisibility(View.GONE);
         area.addView(listaApps, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -398,15 +464,14 @@ public class MainActivity extends Activity {
         cabecalho.setGravity(Gravity.CENTER_VERTICAL);
         cabecalho.setMinimumHeight(dp(48));
         listaTitulo = new TextView(this);
-        listaTitulo.setTextColor(VERDE);
+        listaTitulo.setTextColor(corAcento);
         listaTitulo.setTextSize(15);
         listaTitulo.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        textosAcento.add(listaTitulo);
         cabecalho.addView(listaTitulo, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        TextView fechar = new TextView(this);
+        TextView fechar = textoFraco(26);
         fechar.setText("×");
-        fechar.setTextColor(CINZA);
-        fechar.setTextSize(26);
         fechar.setGravity(Gravity.CENTER);
         fechar.setContentDescription("Fechar lista de aplicativos");
         fechar.setClickable(true);
@@ -445,49 +510,58 @@ public class MainActivity extends Activity {
         navegacao.addView(botaoProxima, lpProxima);
         listaApps.addView(navegacao, lpNav);
 
-        FrameLayout faixaRodape = new FrameLayout(this);
-        conteudo.addView(faixaRodape, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(44)));
-
-        gatinha = new GatinhaView(this);
-        faixaRodape.addView(gatinha, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
-
         sugestoes = new LinearLayout(this);
         sugestoes.setOrientation(LinearLayout.HORIZONTAL);
         sugestoes.setGravity(Gravity.CENTER_VERTICAL);
-        FrameLayout.LayoutParams lpSugestoes = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, dp(32));
-        lpSugestoes.gravity = Gravity.BOTTOM;
-        faixaRodape.addView(sugestoes, lpSugestoes);
+        sugestoes.setMinimumHeight(dp(32));
+        conteudo.addView(sugestoes, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(32)));
 
-        View linha = new View(this);
-        linha.setBackgroundColor(Color.argb(89, 255, 255, 255));
-        conteudo.addView(linha, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(1))));
+        // Player acima do comando: só nome + pausar/play.
+        playerView = quadrado(LinearLayout.HORIZONTAL);
+        playerView.setGravity(Gravity.CENTER_VERTICAL);
+        playerView.setPadding(dp(16), dp(10), dp(12), dp(10));
+        playerTitulo = textoPrincipal(16);
+        playerTitulo.setText("♪ nada tocando");
+        playerTitulo.setSingleLine(true);
+        playerTitulo.setEllipsize(TextUtils.TruncateAt.END);
+        playerTitulo.setClickable(true);
+        playerTitulo.setOnClickListener(v -> tocarPlayer());
+        playerView.addView(playerTitulo, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        playerBotao = textoPrincipal(17);
+        playerBotao.setText("▶");
+        playerBotao.setGravity(Gravity.CENTER);
+        playerBotao.setClickable(true);
+        playerBotao.setContentDescription("Pausar ou retomar música");
+        playerBotao.setOnClickListener(v -> tocarPlayer());
+        LinearLayout.LayoutParams lpPlayerBotao = new LinearLayout.LayoutParams(dp(46), dp(46));
+        lpPlayerBotao.leftMargin = dp(12);
+        playerView.addView(playerBotao, lpPlayerBotao);
+        conteudo.addView(playerView, paramsQuadrado(true));
+        atualizarFundoBotaoPlayer();
 
-        LinearLayout barra = new LinearLayout(this);
-        barra.setOrientation(LinearLayout.HORIZONTAL);
+        // Comando embaixo de tudo, com a gatinha dentro do quadrado.
+        LinearLayout barra = quadrado(LinearLayout.HORIZONTAL);
         barra.setGravity(Gravity.CENTER_VERTICAL);
-        barra.setPadding(0, dp(8), 0, dp(4));
-        barra.setMinimumHeight(dp(56));
+        barra.setPadding(dp(16), dp(8), dp(8), dp(8));
+        barra.setMinimumHeight(dp(60));
         barra.setClickable(true);
         barra.setOnClickListener(v -> abrirTeclado());
 
         TextView prompt = new TextView(this);
-        prompt.setText(">");
-        prompt.setTextColor(VERDE);
-        prompt.setTextSize(16);
+        prompt.setText("›");
+        prompt.setTextColor(corAcento);
+        prompt.setTextSize(18);
         prompt.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        textosAcento.add(prompt);
         barra.addView(prompt);
 
         campo = new EditText(this);
-        campo.setHint("ajuda");
-        campo.setHintTextColor(Color.argb(89, 255, 255, 255));
-        campo.setTextColor(BRANCO);
+        campo.setHint("digitar comando");
+        campo.setHintTextColor(corTextoFraco);
+        campo.setTextColor(corTexto);
         campo.setTextSize(15);
-        campo.setTypeface(Typeface.MONOSPACE);
         campo.setBackgroundColor(Color.TRANSPARENT);
         campo.setSingleLine(true);
         campo.setInputType(InputType.TYPE_CLASS_TEXT
@@ -499,10 +573,12 @@ public class MainActivity extends Activity {
         campo.setFocusableInTouchMode(true);
         campo.setCursorVisible(true);
         campo.setOnClickListener(v -> abrirTeclado());
-        LinearLayout.LayoutParams lpCampo = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        barra.addView(campo, lpCampo);
-        conteudo.addView(barra);
+        barra.addView(campo, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        gatinha = new GatinhaView(this);
+        barra.addView(gatinha, new LinearLayout.LayoutParams(dp(76), dp(44)));
+        conteudo.addView(barra, paramsQuadrado(false));
 
         campo.setOnEditorActionListener((v, actionId, event) -> {
             boolean enter = event != null
@@ -521,19 +597,334 @@ public class MainActivity extends Activity {
             public void afterTextChanged(Editable s) { atualizarSugestoes(); }
         });
 
+        montarNota(raiz);
+        montarLeitura(raiz);
         return raiz;
     }
 
-    private View separador() {
-        View v = new View(this);
-        v.setBackgroundColor(Color.argb(89, 255, 255, 255));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                Math.max(1, dp(1)), dp(22));
-        lp.leftMargin = dp(14);
-        lp.rightMargin = dp(14);
-        v.setLayoutParams(lp);
-        return v;
+    private TextView tituloOverlay(String texto, int cor) {
+        TextView titulo = new TextView(this);
+        titulo.setText(texto);
+        titulo.setTextColor(cor);
+        titulo.setTextSize(15);
+        titulo.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        return titulo;
     }
+
+    private TextView fecharOverlay(String descricao, int cor, View.OnClickListener acao) {
+        TextView fechar = new TextView(this);
+        fechar.setText("×");
+        fechar.setTextColor(cor);
+        fechar.setTextSize(28);
+        fechar.setGravity(Gravity.CENTER);
+        fechar.setContentDescription(descricao);
+        fechar.setClickable(true);
+        fechar.setOnClickListener(acao);
+        return fechar;
+    }
+
+    private void montarNota(FrameLayout raiz) {
+        notaView = new LinearLayout(this);
+        notaView.setOrientation(LinearLayout.VERTICAL);
+        notaView.setVisibility(View.GONE);
+        notaView.setBackgroundColor(Color.parseColor("#101312"));
+        notaView.setPadding(dp(20), dp(42), dp(20), dp(20));
+
+        LinearLayout cabecalho = new LinearLayout(this);
+        cabecalho.setOrientation(LinearLayout.HORIZONTAL);
+        cabecalho.setGravity(Gravity.CENTER_VERTICAL);
+        cabecalho.addView(tituloOverlay("nota.txt · JCode reduzido", VERDE),
+                new LinearLayout.LayoutParams(0,
+                        LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        cabecalho.addView(fecharOverlay("Fechar nota", CINZA, v -> fecharNota()),
+                new LinearLayout.LayoutParams(dp(52), dp(52)));
+        notaView.addView(cabecalho);
+
+        TextView estado = new TextView(this);
+        estado.setText("anotações · salva sozinho");
+        estado.setTextColor(CINZA_FRACO);
+        estado.setTextSize(12);
+        estado.setTypeface(Typeface.MONOSPACE);
+        notaView.addView(estado);
+
+        notaCampo = new EditText(this);
+        notaCampo.setTextColor(BRANCO);
+        notaCampo.setHintTextColor(CINZA_FRACO);
+        notaCampo.setHint("escreve aqui…");
+        notaCampo.setTextSize(17);
+        notaCampo.setTypeface(Typeface.MONOSPACE);
+        notaCampo.setBackgroundColor(Color.TRANSPARENT);
+        notaCampo.setGravity(Gravity.TOP | Gravity.START);
+        notaCampo.setSingleLine(false);
+        notaCampo.setInputType(InputType.TYPE_CLASS_TEXT
+                | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        notaCampo.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        notaCampo.setPadding(0, dp(18), 0, dp(18));
+        notaCampo.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            public void afterTextChanged(Editable s) {
+                if (notaVisivel) salvarNota(s.toString());
+            }
+        });
+        notaView.addView(notaCampo, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        raiz.addView(notaView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    private String lerNotaSalva() {
+        String nota = getSharedPreferences("noui", MODE_PRIVATE)
+                .getString("nota", "");
+        return nota == null ? "" : nota;
+    }
+
+    private void salvarNota(String texto) {
+        getSharedPreferences("noui", MODE_PRIVATE).edit()
+                .putString("nota", texto).apply();
+    }
+
+    private void abrirNota(String acrescimo) {
+        String nota = lerNotaSalva();
+        if (acrescimo != null && !acrescimo.trim().isEmpty()) {
+            if (!nota.isEmpty() && !nota.endsWith("\n")) nota += "\n";
+            nota += acrescimo.trim();
+            salvarNota(nota);
+        }
+        notaVisivel = true;
+        notaView.setVisibility(View.VISIBLE);
+        notaCampo.setText(nota);
+        notaCampo.setSelection(notaCampo.length());
+        atualizarHistoricoVisibilidade();
+        atualizarGatinha();
+        notaCampo.requestFocus();
+        notaCampo.post(() -> {
+            InputMethodManager imm = (InputMethodManager)
+                    getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(notaCampo,
+                    InputMethodManager.SHOW_IMPLICIT);
+        });
+    }
+
+    private void fecharNota() {
+        if (notaCampo != null) salvarNota(notaCampo.getText().toString());
+        notaVisivel = false;
+        if (notaView != null) notaView.setVisibility(View.GONE);
+        fecharTeclado();
+        campo.clearFocus();
+        atualizarHistoricoVisibilidade();
+        atualizarGatinha();
+        imprimir("nota salva.", CINZA);
+    }
+
+    private void montarLeitura(FrameLayout raiz) {
+        leituraView = new LinearLayout(this);
+        leituraView.setOrientation(LinearLayout.VERTICAL);
+        leituraView.setVisibility(View.GONE);
+        leituraView.setBackgroundColor(Color.parseColor("#E8E2D4"));
+        leituraView.setPadding(dp(24), dp(42), dp(24), dp(24));
+
+        LinearLayout cabecalho = new LinearLayout(this);
+        cabecalho.setOrientation(LinearLayout.HORIZONTAL);
+        cabecalho.setGravity(Gravity.CENTER_VERTICAL);
+        cabecalho.addView(tituloOverlay("leitura", Color.parseColor("#222222")),
+                new LinearLayout.LayoutParams(0,
+                        LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        cabecalho.addView(fecharOverlay("Fechar leitura",
+                        Color.parseColor("#444444"), v -> fecharLeitura()),
+                new LinearLayout.LayoutParams(dp(52), dp(52)));
+        leituraView.addView(cabecalho);
+
+        ScrollView rolagem = new ScrollView(this);
+        rolagem.setFillViewport(true);
+        rolagem.setVerticalScrollBarEnabled(false);
+        leituraTexto = new TextView(this);
+        leituraTexto.setTextColor(Color.parseColor("#171717"));
+        leituraTexto.setTextSize(24);
+        leituraTexto.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+        leituraTexto.setLineSpacing(0, 1.45f);
+        leituraTexto.setPadding(0, dp(24), 0, dp(32));
+        rolagem.addView(leituraTexto, new ScrollView.LayoutParams(
+                ScrollView.LayoutParams.MATCH_PARENT,
+                ScrollView.LayoutParams.WRAP_CONTENT));
+        leituraView.addView(rolagem, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+        raiz.addView(leituraView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    private void abrirLeitura(String texto) {
+        String conteudo = texto == null ? "" : texto.trim();
+        if (conteudo.isEmpty()) conteudo = lerNotaSalva().trim();
+        if (conteudo.isEmpty()) conteudo = "nada para ler ainda.\n\nusa: nota algum texto";
+        leituraTexto.setText(conteudo);
+        leituraVisivel = true;
+        leituraView.setVisibility(View.VISIBLE);
+        fecharTeclado();
+        campo.clearFocus();
+        atualizarHistoricoVisibilidade();
+        atualizarGatinha();
+    }
+
+    private void fecharLeitura() {
+        leituraVisivel = false;
+        if (leituraView != null) leituraView.setVisibility(View.GONE);
+        atualizarHistoricoVisibilidade();
+        atualizarGatinha();
+    }
+
+    // ------------------------------------------------------- cores do wallpaper
+
+    private static double luminancia(int cor) {
+        return 0.2126 * Color.red(cor) + 0.7152 * Color.green(cor)
+                + 0.0722 * Color.blue(cor);
+    }
+
+    private static int misturar(int a, int b, float parteB) {
+        float parteA = 1f - parteB;
+        return Color.rgb(
+                Math.round(Color.red(a) * parteA + Color.red(b) * parteB),
+                Math.round(Color.green(a) * parteA + Color.green(b) * parteB),
+                Math.round(Color.blue(a) * parteA + Color.blue(b) * parteB));
+    }
+
+    private static int comAlpha(int cor, int alpha) {
+        return Color.argb(alpha, Color.red(cor), Color.green(cor), Color.blue(cor));
+    }
+
+    /** Extrai cores do wallpaper sem permissão nova; fallback elegante. */
+    private boolean atualizarPaletaWallpaper() {
+        int primaria = Color.parseColor("#6D4A63");
+        int secundaria = Color.parseColor("#FFD9A8");
+        int terciaria = Color.parseColor("#26324A");
+        try {
+            if (Build.VERSION.SDK_INT >= 27) {
+                WallpaperManager wm = WallpaperManager.getInstance(this);
+                WallpaperColors cores = wm == null ? null
+                        : wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM);
+                if (cores != null) {
+                    primaria = cores.getPrimaryColor().toArgb();
+                    if (cores.getSecondaryColor() != null) {
+                        secundaria = cores.getSecondaryColor().toArgb();
+                    } else {
+                        secundaria = misturar(primaria, Color.WHITE, 0.55f);
+                    }
+                    if (cores.getTertiaryColor() != null) {
+                        terciaria = cores.getTertiaryColor().toArgb();
+                    } else {
+                        terciaria = misturar(primaria, Color.BLACK, 0.45f);
+                    }
+                }
+            }
+        } catch (Exception ignored) { }
+
+        int assinatura = primaria * 31 + secundaria * 17 + terciaria;
+        if (assinatura == assinaturaPaleta) return false;
+        assinaturaPaleta = assinatura;
+
+        boolean fundoClaro = luminancia(primaria) > 165;
+        if (fundoClaro) {
+            corTexto = misturar(terciaria, Color.BLACK, 0.72f);
+            corTextoFraco = comAlpha(corTexto, 175);
+            corCaixa = Color.argb(112, 255, 255, 255);
+            corBorda = Color.argb(62, Color.red(corTexto),
+                    Color.green(corTexto), Color.blue(corTexto));
+            corAcento = misturar(secundaria, Color.BLACK, 0.38f);
+            if (Math.abs(luminancia(corAcento) - luminancia(primaria)) < 55) {
+                corAcento = misturar(primaria, Color.BLACK, 0.55f);
+            }
+            corTextoAcento = Color.WHITE;
+        } else {
+            corTexto = Color.parseColor("#FFF8EF");
+            corTextoFraco = Color.argb(190, 255, 248, 239);
+            corCaixa = Color.argb(42, 255, 248, 239);
+            corBorda = Color.argb(58, 255, 248, 239);
+            corAcento = misturar(secundaria, Color.WHITE, 0.38f);
+            if (luminancia(corAcento) < 125) {
+                corAcento = misturar(primaria, Color.WHITE, 0.68f);
+            }
+            corTextoAcento = misturar(terciaria, Color.BLACK, 0.55f);
+        }
+        return true;
+    }
+
+    private void aplicarPaleta() {
+        for (View caixa : caixas) caixa.setBackground(fundoQuadrado());
+        for (TextView texto : textosPrincipais) texto.setTextColor(corTexto);
+        for (TextView texto : textosFracos) texto.setTextColor(corTextoFraco);
+        for (TextView texto : textosAcento) texto.setTextColor(corAcento);
+        if (campo != null) {
+            campo.setTextColor(corTexto);
+            campo.setHintTextColor(corTextoFraco);
+        }
+        atualizarFundoBotaoPlayer();
+        if (wifiIcon != null) wifiIcon.invalidate();
+        if (bateriaIcon != null) bateriaIcon.invalidate();
+        ultimoDia = -1;
+        atualizarRelogio();
+        desenharHistorico();
+        desenharSaida();
+    }
+
+    private void atualizarFundoBotaoPlayer() {
+        if (playerBotao == null) return;
+        GradientDrawable fundo = new GradientDrawable();
+        fundo.setShape(GradientDrawable.OVAL);
+        fundo.setColor(Color.TRANSPARENT);
+        fundo.setStroke(Math.max(1, dp(1)), corBorda);
+        playerBotao.setBackground(fundo);
+        playerBotao.setTextColor(corTexto);
+    }
+
+    // ------------------------------------------------------------------ player
+
+    private boolean musicaAtiva() {
+        try {
+            AudioManager audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            return audio != null && audio.isMusicActive();
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private void atualizarPlayer() {
+        if (playerTitulo == null || playerBotao == null) return;
+        boolean tocando = musicaAtiva();
+        playerTitulo.setText(tocando ? "♪ tocando agora" : "♪ nada tocando");
+        playerBotao.setText(tocando ? "⏸" : "▶");
+    }
+
+    private void tocarPlayer() {
+        try {
+            AudioManager audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (audio == null) {
+                imprimir("♪ nada tocando.", CINZA);
+                return;
+            }
+            long agora = android.os.SystemClock.uptimeMillis();
+            audio.dispatchMediaKeyEvent(new KeyEvent(
+                    agora, agora, KeyEvent.ACTION_DOWN,
+                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 0));
+            audio.dispatchMediaKeyEvent(new KeyEvent(
+                    agora, agora, KeyEvent.ACTION_UP,
+                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 0));
+            handler.postDelayed(this::atualizarPlayer, 350);
+            handler.postDelayed(this::atualizarPlayer, 900);
+        } catch (Exception e) {
+            imprimir("não consegui pausar/retomar.", CINZA);
+        }
+    }
+
+    private void atualizarPlayerVisibilidade() {
+        if (playerView == null) return;
+        boolean mostrar = !tecladoAberto && !listaVisivel
+                && !notaVisivel && !leituraVisivel;
+        playerView.setVisibility(mostrar ? View.VISIBLE : View.GONE);
+    }
+
 
     private void mostrarTopo(boolean mostrar) {
         if (mostrar) {
@@ -573,6 +964,7 @@ public class MainActivity extends Activity {
         public void run() {
             atualizarRelogio();
             atualizarWifi();
+            atualizarPlayer();
             handler.postDelayed(this, 5000);
         }
     };
@@ -582,58 +974,39 @@ public class MainActivity extends Activity {
         relogio.setText(new SimpleDateFormat("HH:mm", PT).format(agora.getTime()));
         if (agora.get(Calendar.DAY_OF_YEAR) != ultimoDia) {
             ultimoDia = agora.get(Calendar.DAY_OF_YEAR);
-            String mes = new SimpleDateFormat("MMMM", PT)
-                    .format(agora.getTime()).toUpperCase(PT);
-            mesAno.setText("●  " + mes + " " + agora.get(Calendar.YEAR));
+            mesAno.setText(new SimpleDateFormat(
+                    "EEEE, dd 'de' MMMM", PT).format(agora.getTime()));
             montarSemana(agora);
         }
     }
 
     private void montarSemana(Calendar hoje) {
         semana.removeAllViews();
-        SimpleDateFormat inicial = new SimpleDateFormat("EEEEE", PT);
-        for (int i = -3; i <= 3; i++) {
-            Calendar dia = (Calendar) hoje.clone();
-            dia.add(Calendar.DAY_OF_MONTH, i);
-
-            LinearLayout celula = new LinearLayout(this);
-            celula.setOrientation(LinearLayout.VERTICAL);
-            celula.setGravity(Gravity.CENTER_HORIZONTAL);
-
-            TextView letra = new TextView(this);
-            letra.setText(inicial.format(dia.getTime()).toUpperCase(PT));
-            letra.setTextColor(CINZA_FRACO);
-            letra.setTextSize(11);
-            letra.setGravity(Gravity.CENTER);
-            celula.addView(letra);
-
-            TextView numero = new TextView(this);
-            numero.setText(String.valueOf(dia.get(Calendar.DAY_OF_MONTH)));
-            numero.setGravity(Gravity.CENTER);
-            GradientDrawable circulo = new GradientDrawable();
-            circulo.setShape(GradientDrawable.OVAL);
-            int tamanho;
-            if (i == 0) {
-                circulo.setColor(BRANCO);
-                numero.setTextColor(Color.parseColor("#111111"));
-                numero.setTypeface(Typeface.DEFAULT_BOLD);
-                numero.setTextSize(15);
-                tamanho = dp(38);
+        String[] letras = {"d", "s", "t", "q", "q", "s", "s"};
+        int hojeSemana = hoje.get(Calendar.DAY_OF_WEEK); // domingo=1
+        for (int i = 0; i < 7; i++) {
+            TextView dia = new TextView(this);
+            dia.setText(letras[i]);
+            dia.setTextSize(13);
+            dia.setGravity(Gravity.CENTER);
+            dia.setPadding(0, dp(8), 0, dp(8));
+            GradientDrawable fundo = new GradientDrawable();
+            fundo.setCornerRadius(dp(10));
+            if (i + 1 == hojeSemana) {
+                fundo.setColor(corAcento);
+                fundo.setStroke(Math.max(1, dp(1)), corAcento);
+                dia.setTextColor(corTextoAcento);
+                dia.setTypeface(Typeface.DEFAULT_BOLD);
             } else {
-                circulo.setColor(Color.TRANSPARENT);
-                circulo.setStroke(Math.max(1, dp(1)), Color.argb(89, 255, 255, 255));
-                numero.setTextColor(CINZA);
-                numero.setTextSize(14);
-                tamanho = dp(34);
+                fundo.setColor(Color.TRANSPARENT);
+                fundo.setStroke(Math.max(1, dp(1)), corBorda);
+                dia.setTextColor(corTextoFraco);
             }
-            numero.setBackground(circulo);
-            LinearLayout.LayoutParams lpNumero =
-                    new LinearLayout.LayoutParams(tamanho, tamanho);
-            lpNumero.topMargin = dp(8);
-            celula.addView(numero, lpNumero);
-
-            semana.addView(celula, new LinearLayout.LayoutParams(
-                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            dia.setBackground(fundo);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) lp.leftMargin = dp(7);
+            semana.addView(dia, lp);
         }
     }
 
@@ -648,6 +1021,10 @@ public class MainActivity extends Activity {
                     || status == BatteryManager.BATTERY_STATUS_FULL;
             bateriaTexto.setText(bateriaPct >= 0 ? bateriaPct + "%" : "--%");
             bateriaIcon.setNivel(bateriaPct);
+            if (carregandoTexto != null) {
+                carregandoTexto.setVisibility(
+                        carregando ? View.VISIBLE : View.INVISIBLE);
+            }
         }
     };
 
@@ -738,6 +1115,7 @@ public class MainActivity extends Activity {
     }
 
     private void abrirApp(App app) {
+        if (gatinha != null) gatinha.reagir();
         imprimir("abrindo " + app.rotulo + "…", VERDE);
         Intent intent = new Intent(Intent.ACTION_MAIN);
         intent.addCategory(Intent.CATEGORY_LAUNCHER);
@@ -759,9 +1137,15 @@ public class MainActivity extends Activity {
         String consulta = normalizar(comando);
         saidaView.setMaxLines(5);
         imprimir("> " + comando, BRANCO);
+        String primeiraPalavra = consulta.split("\\s+", 2)[0];
         if (!consulta.equals("limpar") && !consulta.equals("limpa")
                 && !consulta.equals("clear") && !consulta.equals("cls")) {
-            registrarHistorico(comando);
+            if (primeiraPalavra.equals("nota") || primeiraPalavra.equals("ler")
+                    || primeiraPalavra.equals("leitura")) {
+                registrarHistorico(primeiraPalavra);
+            } else {
+                registrarHistorico(comando);
+            }
         }
 
         if (consulta.startsWith("abrir ")) {
@@ -785,13 +1169,26 @@ public class MainActivity extends Activity {
 
         if (listaVisivel) fecharListaApps();
 
+        String argumento = "";
+        int espaco = comando.indexOf(' ');
+        if (espaco >= 0) argumento = comando.substring(espaco + 1).trim();
+        if (primeiraPalavra.equals("nota")) {
+            abrirNota(argumento);
+            return;
+        }
+        if (primeiraPalavra.equals("ler") || primeiraPalavra.equals("leitura")) {
+            abrirLeitura(argumento);
+            return;
+        }
+
         switch (consulta) {
             case "ajuda":
             case "help":
             case "?":
                 imprimir("whatsapp · lichess · camera · spotify", CINZA);
                 imprimir("apps (toca pra abrir) · exportar · config", CINZA);
-                imprimir("hora · bateria · limpar · miau", CINZA);
+                imprimir("nota · ler · hora · data · bateria", CINZA);
+                imprimir("limpar · miau · segurar recente apaga", CINZA);
                 return;
             case "limpar":
             case "limpa":
@@ -801,6 +1198,7 @@ public class MainActivity extends Activity {
                 salvarHistorico();
                 desenharHistorico();
                 saida.clear();
+                if (gatinha != null) gatinha.reagir();
                 imprimir("histórico limpo.", CINZA);
                 return;
             case "exportar":
@@ -841,6 +1239,10 @@ public class MainActivity extends Activity {
                 return;
             case "hora":
                 imprimir(new SimpleDateFormat("HH:mm:ss", PT)
+                        .format(Calendar.getInstance().getTime()), VERDE);
+                return;
+            case "data":
+                imprimir(new SimpleDateFormat("EEEE, dd 'de' MMMM 'de' yyyy", PT)
                         .format(Calendar.getInstance().getTime()), VERDE);
                 return;
             case "bateria":
@@ -917,9 +1319,9 @@ public class MainActivity extends Activity {
 
     private Drawable fundoTocavel() {
         GradientDrawable fundo = new GradientDrawable();
-        fundo.setColor(Color.argb(38, 255, 255, 255));
+        fundo.setColor(corCaixa);
         fundo.setCornerRadius(dp(14));
-        fundo.setStroke(Math.max(1, dp(1)), Color.argb(40, 255, 255, 255));
+        fundo.setStroke(Math.max(1, dp(1)), corBorda);
         GradientDrawable mascara = new GradientDrawable();
         mascara.setColor(Color.WHITE);
         mascara.setCornerRadius(dp(14));
@@ -932,7 +1334,8 @@ public class MainActivity extends Activity {
         Button botao = new Button(this);
         botao.setText(texto);
         botao.setAllCaps(false);
-        botao.setTextColor(BRANCO);
+        botao.setTextColor(corTexto);
+        textosPrincipais.add(botao);
         botao.setTextSize(16);
         botao.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         botao.setBackgroundColor(Color.TRANSPARENT);
@@ -953,6 +1356,7 @@ public class MainActivity extends Activity {
         listaApps.setVisibility(View.VISIBLE);
         saidaView.setVisibility(View.GONE);
         atualizarHistoricoVisibilidade();
+        atualizarPlayerVisibilidade();
         topo.animate().cancel();
         topo.setVisibility(View.GONE);
         campo.clearFocus();
@@ -969,7 +1373,7 @@ public class MainActivity extends Activity {
             final App app = apps.get(i);
             TextView linha = new TextView(this);
             linha.setText(String.format(PT, "%02d  %s", i + 1, app.rotulo));
-            linha.setTextColor(BRANCO);
+            linha.setTextColor(corTexto);
             linha.setTextSize(21);
             linha.setTypeface(Typeface.MONOSPACE);
             linha.setGravity(Gravity.CENTER_VERTICAL);
@@ -991,7 +1395,7 @@ public class MainActivity extends Activity {
             linhasApps.addView(linha, lpLinha);
             if (i < fim - 1) {
                 View divisor = new View(this);
-                divisor.setBackgroundColor(Color.argb(45, 255, 255, 255));
+                divisor.setBackgroundColor(corBorda);
                 linhasApps.addView(divisor, new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(1))));
             }
@@ -1008,6 +1412,7 @@ public class MainActivity extends Activity {
         listaApps.setVisibility(View.GONE);
         saidaView.setVisibility(View.VISIBLE);
         atualizarHistoricoVisibilidade();
+        atualizarPlayerVisibilidade();
         if (!tecladoAberto) mostrarTopo(true);
         atualizarGatinha();
     }
@@ -1023,7 +1428,7 @@ public class MainActivity extends Activity {
             Button botao = new Button(this);
             botao.setText(app.normalizado);
             botao.setAllCaps(false);
-            botao.setTextColor(Color.argb(191, 255, 255, 255));
+            botao.setTextColor(corTextoFraco);
             botao.setTextSize(13.5f);
             botao.setTypeface(Typeface.MONOSPACE);
             botao.setBackgroundColor(Color.TRANSPARENT);
@@ -1085,39 +1490,49 @@ public class MainActivity extends Activity {
 
     private void atualizarHistoricoVisibilidade() {
         if (historicoView == null) return;
-        boolean mostrar = !tecladoAberto && !listaVisivel && !historico.isEmpty();
+        boolean mostrar = !tecladoAberto && !listaVisivel && !notaVisivel
+                && !leituraVisivel;
         historicoView.setVisibility(mostrar ? View.VISIBLE : View.GONE);
     }
 
     private void desenharHistorico() {
         if (historicoView == null) return;
         historicoView.removeAllViews();
-        if (!historico.isEmpty()) {
-            TextView titulo = new TextView(this);
-            titulo.setText("recentes");
-            titulo.setTextColor(CINZA_FRACO);
-            titulo.setTextSize(11);
-            titulo.setTypeface(Typeface.MONOSPACE);
-            titulo.setLetterSpacing(0.22f);
-            titulo.setPadding(dp(2), 0, 0, dp(4));
-            historicoView.addView(titulo);
+        if (historico.isEmpty()) {
+            TextView vazio = new TextView(this);
+            vazio.setText("↺  recentes");
+            vazio.setTextColor(corTextoFraco);
+            vazio.setTextSize(14);
+            vazio.setPadding(dp(2), dp(5), dp(2), dp(5));
+            historicoView.addView(vazio);
         }
         for (String item : historico) {
             final String comando = item;
+            String simbolo = "↺";
+            String chave = normalizar(item);
+            if (chave.equals("nota")) simbolo = "✎";
+            else if (chave.equals("ler") || chave.equals("leitura")) simbolo = "☰";
             TextView linha = new TextView(this);
-            linha.setText("↺  " + item);
-            linha.setTextColor(CINZA);
-            linha.setTextSize(15);
-            linha.setTypeface(Typeface.MONOSPACE);
+            linha.setText(simbolo + "  " + item);
+            linha.setTextColor(corTextoFraco);
+            linha.setTextSize(14);
             linha.setSingleLine(true);
             linha.setEllipsize(TextUtils.TruncateAt.END);
             linha.setGravity(Gravity.CENTER_VERTICAL);
             linha.setPadding(dp(2), dp(5), dp(2), dp(5));
-            linha.setMinHeight(dp(40));
+            linha.setMinHeight(dp(38));
             linha.setClickable(true);
             linha.setFocusable(true);
-            linha.setContentDescription("Repetir " + item);
+            linha.setContentDescription("Repetir " + item
+                    + ". Toque longo apaga só este item.");
             linha.setOnClickListener(v -> executar(comando));
+            linha.setOnLongClickListener(v -> {
+                historico.remove(comando);
+                salvarHistorico();
+                desenharHistorico();
+                imprimir("apaguei \"" + comando + "\" dos recentes.", CINZA);
+                return true;
+            });
             historicoView.addView(linha, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -1137,7 +1552,9 @@ public class MainActivity extends Activity {
             Linha linha = saida.get(i);
             int inicio = sb.length();
             sb.append(linha.texto);
-            sb.setSpan(new ForegroundColorSpan(linha.cor), inicio, sb.length(),
+            int cor = linha.cor == BRANCO ? corTexto
+                    : linha.cor == VERDE ? corAcento : corTextoFraco;
+            sb.setSpan(new ForegroundColorSpan(cor), inicio, sb.length(),
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             if (i < saida.size() - 1) sb.append("\n");
         }
@@ -1314,6 +1731,13 @@ public class MainActivity extends Activity {
             tEstado = 3f;
             tCoracao = 2f;
             imprimir("miau ♡", Color.parseColor("#E8A0B4"));
+            invalidate();
+        }
+
+        void reagir() {
+            estado = SENTA;
+            tEstado = Math.max(tEstado, 1.6f);
+            tCoracao = Math.max(tCoracao, 1.2f);
             invalidate();
         }
 
@@ -1538,7 +1962,7 @@ public class MainActivity extends Activity {
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            paint.setColor(ligado ? BRANCO : Color.argb(80, 255, 255, 255));
+            paint.setColor(ligado ? corTexto : comAlpha(corTexto, 90));
             float w = getWidth();
             float h = getHeight();
             Path caminho = new Path();
@@ -1556,8 +1980,7 @@ public class MainActivity extends Activity {
 
         BateriaIcon(Context context) {
             super(context);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(2));
+            paint.setStrokeWidth(dp(1.5f));
         }
 
         void setNivel(int valor) {
@@ -1570,21 +1993,21 @@ public class MainActivity extends Activity {
             super.onDraw(canvas);
             float w = getWidth();
             float h = getHeight();
-            paint.setColor(BRANCO);
+            paint.setColor(corTexto);
+            paint.setStyle(Paint.Style.FILL);
+            // terminal em cima: bateria em pé
+            canvas.drawRoundRect(w * 0.32f, 0, w * 0.68f, dp(3),
+                    dp(1), dp(1), paint);
             paint.setStyle(Paint.Style.STROKE);
-            canvas.drawRoundRect(dp(1), dp(2), w - dp(5), h - dp(2),
-                    dp(3), dp(3), paint);
-            canvas.drawLine(w - dp(2), h * 0.35f, w - dp(2), h * 0.65f, paint);
+            canvas.drawRoundRect(dp(1), dp(3), w - dp(1), h - dp(1),
+                    dp(4), dp(4), paint);
             if (nivel >= 0) {
-                int barras = Math.max(0, Math.min(4,
-                        (int) Math.round(nivel / 25.0)));
+                float alturaUtil = h - dp(7);
+                float alturaNivel = alturaUtil * Math.max(0, Math.min(100, nivel)) / 100f;
                 paint.setStyle(Paint.Style.FILL);
-                float larguraBarra = (w - dp(12)) / 4f;
-                for (int i = 0; i < barras; i++) {
-                    float x = dp(4) + i * (larguraBarra + dp(1));
-                    canvas.drawRect(x, dp(5), x + larguraBarra - dp(1),
-                            h - dp(5), paint);
-                }
+                paint.setColor(corAcento);
+                canvas.drawRoundRect(dp(3), h - dp(3) - alturaNivel,
+                        w - dp(3), h - dp(3), dp(2), dp(2), paint);
             }
         }
     }
