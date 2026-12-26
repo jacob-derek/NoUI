@@ -1,0 +1,6 @@
+build/
+toolchain/
+*.keystore
+*.apk
+*.aab
+.DS_Store
